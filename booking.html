@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Book an appointment</title>
+<meta name="claude:search" content="A simple appointment booking page. Pick a service, date and free time, then view or cancel bookings. Bookings are saved in this browser.">
+<style>
+:root{box-sizing:border-box;padding:env(safe-area-inset-top,0px) 0 env(safe-area-inset-bottom,0px);--bg:#f4f6f5;--fg:#14211c;--panel:#fff;--line:#68776f;--act:#0f5c48;--on:#fff;--bad:#a1160a}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#111815;--fg:#eef4f1;--panel:#1b2420;--line:#8c9c94;--act:#86ddbd;--on:#062017;--bad:#ffb4a9}}
+:root[data-theme="dark"]{--bg:#111815;--fg:#eef4f1;--panel:#1b2420;--line:#8c9c94;--act:#86ddbd;--on:#062017;--bad:#ffb4a9}
+*,*::before,*::after{box-sizing:inherit}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--fg);font:1rem/1.5 "Segoe UI",system-ui,sans-serif}
+main{max-width:34rem;margin:auto;padding:24px 16px}
+h1{margin:0 0 24px}h2{font-size:1.2rem;margin:32px 0 16px}
+label{display:block;margin-bottom:16px}
+input,select,button{font:inherit;min-height:48px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--fg);padding:8px 16px}
+input,select{display:block;width:100%;margin-top:8px}
+button{cursor:pointer}
+#times{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:16px}
+#times button{padding:8px 0}
+#times button[aria-pressed="true"],.primary{background:var(--act);color:var(--on);border-color:var(--act);font-weight:700}
+#times button:disabled{text-decoration:line-through;cursor:not-allowed;border-style:dashed}
+.primary{width:100%}
+#msg{min-height:24px;margin:8px 0}.bad{color:var(--bad)}
+ul{list-style:none;padding:0;margin:0}
+li{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:16px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+li span{min-width:0}
+</style>
+</head>
+<body>
+<main>
+<h1>Book an appointment</h1>
+<form id="form" novalidate>
+  <label>Service
+    <select id="service"><option>Consultation (30 min)</option><option>Haircut (30 min)</option><option>Tutoring (30 min)</option></select>
+  </label>
+  <label>Date<input type="date" id="date"></label>
+  <p>Time</p>
+  <div id="times" role="group" aria-label="Time"></div>
+  <label>Your name<input id="name" maxlength="60" autocomplete="name"></label>
+  <label>Phone number<input id="phone" type="tel" maxlength="20" autocomplete="tel"></label>
+  <p id="msg" role="status"></p>
+  <button class="primary">Book appointment</button>
+</form>
+<h2>Upcoming bookings</h2>
+<ul id="list"></ul>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const TIMES = ["09:00","09:30","10:00","10:30","11:00","11:30","13:00","13:30","14:00","14:30","15:00","15:30"];
+let bookings = [];
+let chosen = "";
+let cancelling = null;
+
+try {
+  const saved = JSON.parse(localStorage.getItem("bookings"));
+  if (Array.isArray(saved)) bookings = saved;
+} catch {}
+
+// Date and time as "YYYY-MM-DD HH:MM" in local time
+function now() {
+  const d = new Date();
+  return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16).replace("T", " ");
+}
+
+function say(text, bad) {
+  $("msg").textContent = text;
+  $("msg").className = bad ? "bad" : "";
+}
+
+function save() {
+  try { localStorage.setItem("bookings", JSON.stringify(bookings)); return true; }
+  catch { return false; }
+}
+
+function button(text, onClick) {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.textContent = text;
+  b.onclick = onClick;
+  return b;
+}
+
+function render() {
+  const date = $("date").value;
+  $("times").replaceChildren(...TIMES.map(time => {
+    const b = button(time, () => { chosen = time; render(); });
+    b.disabled = date + " " + time <= now() || bookings.some(x => x.date === date && x.time === time);
+    if (b.disabled && chosen === time) chosen = "";
+    b.setAttribute("aria-pressed", chosen === time);
+    return b;
+  }));
+
+  const upcoming = bookings
+    .filter(x => x.date + " " + x.time > now())
+    .sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
+
+  $("list").replaceChildren(...upcoming.map(x => {
+    const li = document.createElement("li");
+    const text = document.createElement("span");
+    text.textContent = `${x.date} at ${x.time}: ${x.name}, ${x.service}, ${x.phone}`;
+    const label = cancelling === x ? "Confirm cancel" : "Cancel";
+    li.append(text, button(label, () => {
+      if (cancelling !== x) { cancelling = x; }
+      else { bookings = bookings.filter(y => y !== x); save(); say("Booking cancelled."); }
+      render();
+    }));
+    return li;
+  }));
+  if (!upcoming.length) $("list").innerHTML = "<li>No bookings yet.</li>";
+}
+
+$("form").onsubmit = e => {
+  e.preventDefault();
+  const date = $("date").value;
+  const name = $("name").value.trim();
+  const phone = $("phone").value.trim();
+  if (!date || !chosen) return say("Choose a date and a free time.", true);
+  if (date + " " + chosen <= now()) { render(); return say("That time has passed. Pick another.", true); }
+  if (!name) return say("Enter your name.", true);
+  if (!/^\+?[\d ]+$/.test(phone) || phone.replace(/\D/g, "").length < 9) return say("Enter a phone number with at least 9 digits.", true);
+
+  bookings.push({ service: $("service").value, date, time: chosen, name, phone });
+  say(save() ? `Booked for ${date} at ${chosen}.` : "Booked, but this browser will not keep it after you close the page.");
+  chosen = "";
+  $("name").value = $("phone").value = "";
+  render();
+};
+
+$("date").min = $("date").value = now().slice(0, 10);
+$("date").onchange = () => { chosen = ""; say(""); render(); };
+render();
+</script>
+</body>
+</html>
